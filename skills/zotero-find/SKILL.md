@@ -14,112 +14,108 @@ description: >
 
 Find and identify items in the user's Zotero library. This skill focuses on **discovery** — figuring out *which* papers/books are relevant. For deep reading, hand off to `zotero-read`. For comparing papers, hand off to `zotero-compare`.
 
-## Step 1: Scope to a collection
+## Step 1: Classify the query and scope
 
-Before searching, help the user narrow the search space. This avoids wasting time searching the entire library when results would be more precise within a specific collection.
+Before searching, determine the query type — this controls which search modes to use:
 
+| Query type | Example | Search strategy |
+|-----------|---------|----------------|
+| **Author** | "anything by Stomakhin" | Keyword `titleCreatorYear` (primary) + semantic (secondary) |
+| **Topic** | "papers about p-multigrid" | Semantic (primary) + keyword `everything` (secondary) |
+| **Specific item** | "the Hesthaven book" | Keyword `titleCreatorYear` only — fast and precise |
+| **Content** | "which paper explains X" | Keyword `everything` (primary) + semantic (secondary) |
+
+### Collection scoping — be smart about it
+
+Don't always list all collections. Instead:
+
+1. If the query mentions a domain keyword (e.g., "multigrid", "MPM", "DG"), use `zotero_search_collections` to find matching collections directly:
+   ```
+   mcp__zotero__zotero_search_collections(query="multigrid")
+   ```
+2. If a matching collection is found, mention it and ask: "I see you have a 'Multigrid Methods' collection — should I search there, or across your whole library?"
+3. If no collection matches, or the user's query is cross-cutting, search the full library without asking.
+
+**Skip scoping entirely when:**
+- The query is very specific (exact title, citekey, author name)
+- The user says "search everything" or "across my whole library"
+
+## Step 2: Run parallel searches
+
+Run the appropriate searches **in parallel as tool calls** (not subagents — tool calls are faster):
+
+### For topic/content queries:
 ```
-mcp__zotero__zotero_get_collections()
-```
-
-Present the collections as a short list and ask the user which one(s) to search in. For example:
-
-> I found these collections in your library:
-> 1. DG-SpecialCourse (12 items)
-> 2. MPM-Research (8 items)
-> 3. CUDA-Papers (5 items)
->
-> Which collection(s) should I search in, or should I search all?
-
-**Skip scoping when:**
-- The user's query is very specific (exact title, citekey, or "that Hesthaven book")
-- The user explicitly says "search everything" or "across my whole library"
-- There are very few collections (< 3)
-
-## Step 2: Parallel multi-mode search
-
-Launch **two parallel searches** to maximize recall, then cross-validate:
-
-### Subagent A: Semantic search (conceptual matching)
-```
+# Run these two in parallel:
 mcp__zotero__zotero_semantic_search(query="<natural language query>", limit=10)
-```
-If a collection filter is available, pass it via the `filters` parameter.
-
-Semantic search is good at understanding *what* the user means even if they don't use the exact terms from the paper. It finds conceptually related items.
-
-### Subagent B: Keyword search (precision matching)
-```
-mcp__zotero__zotero_search_items(query="<key terms>", qmode="everything", limit=10)
-```
-The `qmode="everything"` searches Zotero's full-text index — it matches terms inside the actual PDFs, not just title/author/year.
-
-For author-specific queries, also run with `qmode="titleCreatorYear"`:
-```
-mcp__zotero__zotero_search_items(query="<author name>", qmode="titleCreatorYear", limit=10)
+mcp__zotero__zotero_search_items(query="<key technical terms>", qmode="everything", limit=10)
 ```
 
-### Search query tips
-- For topic queries: use the user's natural language for semantic, extract key technical terms for keyword
-- For author queries: try both "Lastname" and "Firstname Lastname" in keyword search
-- For title queries: use a distinctive fragment, not the full title
-- Users often misspell author names — try alternate spellings if no results
-- If a keyword search returns no results, simplify: try just the first author's last name, or a single distinctive term from the title. Compound queries like "Hu MLS-MPM" may fail if the index doesn't tokenize them well — try "Hu" alone or "MLS-MPM" alone.
+### For author queries:
+```
+# Run these two in parallel:
+mcp__zotero__zotero_search_items(query="<Lastname>", qmode="titleCreatorYear", limit=10)
+mcp__zotero__zotero_semantic_search(query="<Lastname topic>", limit=10)
+```
 
-### When semantic and keyword results don't overlap
-If the two search modes return completely different result sets with zero overlap, this is informative:
-- **Keyword-only hits** are likely the most precise — they contain the exact terms the user asked about
-- **Semantic-only hits** may be conceptually related but use different terminology
-- Flag this divergence to the user — it means the topic may be described with different vocabulary across papers
+### For specific item queries:
+```
+# Single search is enough:
+mcp__zotero__zotero_search_items(query="<title fragment or author>", qmode="titleCreatorYear", limit=5)
+```
 
-## Step 3: Merge and rank results
+### For structured queries (author + year, field combinations):
+Use `advanced_search` for precision:
+```
+mcp__zotero__zotero_advanced_search(conditions=[
+  {"field": "creator", "operator": "contains", "value": "Stomakhin"},
+  {"field": "date", "operator": "is", "value": "2013"}
+], join_mode="all", limit=10)
+```
 
-Combine results from both searches:
+### Search fallback tips
+- If keyword search returns nothing, simplify: try just the last name, or a single distinctive term
+- Compound queries like "Hu MLS-MPM" may fail — try "Hu" alone or "MLS-MPM" alone
+- If semantic returns nothing useful, try `qmode="everything"` with different term combinations
 
-1. **High confidence** — items found by both semantic AND keyword search. These go to the top.
-2. **Keyword-only hits** — found in full-text index but not semantically matched. Likely a direct term match — keep these, they're precise.
-3. **Semantic-only hits** — conceptually related but no keyword match. Flag these as "possibly relevant" — the semantic model thought they were related but the exact terms aren't there.
+## Step 3: Merge, deduplicate, and rank
 
-**Deduplicate by item key** — the same paper may appear in both result sets.
+Combine results from all searches:
 
-**If scoped to a collection:** cross-reference results against `zotero_get_collection_items(collection_key=...)` to filter out items not in the target collection. Only do this if the keyword search couldn't be scoped directly.
+1. **High confidence** — found by both semantic AND keyword. Top of the list.
+2. **Keyword-only** — precise term match. Keep these.
+3. **Semantic-only** — conceptually related. Flag as "possibly relevant."
 
-## Step 4: Present results
+Deduplicate by item key. Filter out attachment items (type: "attachment").
 
-Show results as a concise, scannable list:
+**If the two search modes returned completely different results** with zero overlap, note this — it means the topic uses different vocabulary across papers. Keyword-only hits are likely the most directly relevant.
 
-> **Found 4 relevant items in DG-SpecialCourse:**
+## Step 4: Present results concisely
+
+Show a scannable list — no workflow documentation, just results:
+
+> **Found 3 items:**
 >
-> 1. **Hesthaven & Warburton (2008)** — *Nodal Discontinuous Galerkin Methods* [book]
->    Matched on: full-text ("p-multigrid", "Navier-Stokes") + semantic
+> 1. **Melander et al. (2024)** — *A p-Multigrid Accelerated Nodal SEM...* [preprint]
+>    Match: keyword + semantic | Collection: Multigrid Methods
 >
-> 2. **Fidkowski et al. (2005)** — *p-Multigrid solution of high-order DG discretizations* [paper]
->    Matched on: full-text ("p-multigrid") + semantic
+> 2. **Zhang et al. (2010)** — *Chebyshev pseudospectral multigrid...* [paper]
+>    Match: keyword only
 >
-> 3. **Ferrer (2012)** — *A high-order DG solver for stability analysis* [paper]
->    Matched on: semantic only (possibly relevant)
+> 3. **Ghia et al. (1982)** — *High-Re solutions...* [paper]
+>    Match: semantic only (uses h-multigrid, not p-multigrid)
 
-Include:
-- Author, year, title, item type
-- Which search mode(s) matched (helps the user gauge confidence)
-- Citekey if available (useful for follow-up with `zotero-read`)
+Keep it short. Include author, year, title, match mode, and one-line context only when it adds value (e.g., clarifying why a semantic-only hit is tangential).
 
-**Do not** extract PDF content at this stage — that's `zotero-read`'s job.
-
-## Handoff
-
-After presenting results, if the user wants to dig deeper into a specific item:
-- "What does it say about X?" → triggers `zotero-read`
-- "Compare these two" → triggers `zotero-compare`
-- "Give me the BibTeX" → use `mcp__zotero__zotero_get_item_metadata(item_key="<KEY>", format="bibtex")`
+**Do not** extract PDF content — that's `zotero-read`'s job.
 
 ## Tools reference
 
 | Tool | Purpose |
 |------|---------|
-| `zotero_get_collections` | List all collections (for scoping) |
-| `zotero_search_collections` | Find a collection by name |
-| `zotero_get_collection_items` | List items in a collection |
+| `zotero_search_collections` | Find collection by name (for smart scoping) |
+| `zotero_get_collections` | List all collections (fallback) |
+| `zotero_get_collection_items` | Browse items in a collection |
 | `zotero_semantic_search` | AI-powered conceptual search |
 | `zotero_search_items` | Keyword search (title/author/year or full-text) |
 | `zotero_advanced_search` | Multi-criteria structured search |
