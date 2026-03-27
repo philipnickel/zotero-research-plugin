@@ -1,0 +1,10 @@
+{
+  "zotero": {
+    "type": "stdio",
+    "command": "zotero-mcp",
+    "args": [],
+    "env": {
+      "ZOTERO_LOCAL": "true"
+    }
+  }
+}

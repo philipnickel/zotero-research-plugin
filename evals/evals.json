@@ -1,0 +1,145 @@
+{
+  "skill_name": "zotero-research",
+  "evals": [
+    {
+      "id": 1,
+      "name": "topic-search-pmultigrid",
+      "prompt": "Which of my papers discuss p-multigrid methods for incompressible Navier-Stokes?",
+      "expected_output": "Should find Melander et al. (2024) 'A p-Multigrid Accelerated Nodal Spectral Element Method' and possibly Ghia et al. (1982), Zhang et al. (2010). Should list collections and ask for scoping before deep search. Should show which search mode matched each result.",
+      "assertions": [
+        {
+          "description": "Found Melander et al. p-multigrid paper",
+          "type": "contains",
+          "value": "Melander"
+        },
+        {
+          "description": "Listed collections or asked about scoping before searching",
+          "type": "behavior",
+          "value": "Should present collections and ask user which to search, or explain why scoping was skipped"
+        },
+        {
+          "description": "Indicated which search mode(s) matched each result",
+          "type": "behavior",
+          "value": "Results should indicate whether they came from semantic search, keyword search, or both"
+        },
+        {
+          "description": "Did not extract full PDF content (that is zotero-read's job)",
+          "type": "behavior",
+          "value": "Should only show metadata-level results, not page content"
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "author-search-stomakhin",
+      "prompt": "Do I have anything by Stomakhin about snow simulation?",
+      "expected_output": "Should find Stomakhin et al. (2013) 'A material point method for snow simulation' in the Material Point Method collection. Should be efficient — this is specific enough that collection scoping may be skipped.",
+      "assertions": [
+        {
+          "description": "Found Stomakhin snow paper",
+          "type": "contains",
+          "value": "Stomakhin"
+        },
+        {
+          "description": "Identified the correct paper title",
+          "type": "contains",
+          "value": "snow simulation"
+        },
+        {
+          "description": "Mentioned the Material Point Method collection",
+          "type": "behavior",
+          "value": "Should indicate which collection(s) the paper belongs to"
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "fuzzy-topic-artificial-compressibility",
+      "prompt": "What do I have about artificial compressibility methods for incompressible flow?",
+      "expected_output": "Should find Chen et al. (2025) about EDAC (entropically damped artificial compressibility) even though the user didn't use the acronym EDAC. Semantic search should catch the conceptual match.",
+      "assertions": [
+        {
+          "description": "Found Chen et al. EDAC paper",
+          "type": "contains",
+          "value": "Chen"
+        },
+        {
+          "description": "Connected 'artificial compressibility' to the EDAC method",
+          "type": "behavior",
+          "value": "Should identify that the EDAC paper is about artificial compressibility, demonstrating semantic understanding"
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "deep-read-boundary-conditions",
+      "prompt": "What does the Hesthaven & Warburton book say about implementing boundary conditions for DG methods in 2D? Give me the details.",
+      "expected_output": "Should read from 'Nodal Discontinuous Galerkin Methods' (AEMJKASA). Section 6.4 'Timestepping and boundary conditions' (p. 207+) discusses boundary condition implementation including BCType, BuildBCMaps2D, vmapI/vmapO mappings. Must include direct quotes from the text and clearly separate them from AI summary.",
+      "assertions": [
+        {
+          "description": "Referenced correct section: Section 6.4",
+          "type": "contains",
+          "value": "6.4"
+        },
+        {
+          "description": "Referenced correct page numbers (around pp. 207-210)",
+          "type": "behavior",
+          "value": "Page references should be in the range 200-215, matching the actual PDF pages for Section 6.4"
+        },
+        {
+          "description": "Mentioned BCType or BuildBCMaps2D — actual content from the section",
+          "type": "behavior",
+          "value": "Should mention specific implementation details like BCType, BuildBCMaps2D, vmapI, vmapO that are actually in the text"
+        },
+        {
+          "description": "Included direct quotes from the document in blockquote format",
+          "type": "behavior",
+          "value": "Must include at least one direct quote from the source text, clearly formatted as a quote (blockquote or quotation marks)"
+        },
+        {
+          "description": "Clearly separated quotes from AI-generated summary",
+          "type": "behavior",
+          "value": "AI interpretation/summary must be visually and textually distinct from quoted source material — never mixed together"
+        },
+        {
+          "description": "Did not present fabricated information as if from the source",
+          "type": "behavior",
+          "value": "All factual claims attributed to the book should be verifiable in the actual text. No hallucinated equations, section names, or content."
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 5,
+      "name": "compare-constitutive-models",
+      "prompt": "Compare the constitutive models in the Stomakhin snow paper and the Hu MLS-MPM paper. How do they differ?",
+      "expected_output": "Should read relevant sections from both papers in parallel. Stomakhin uses elasto-plastic model with Eq. 1: corotated energy density with hardening (Section 5, pp. 5-6). Hu/MLS-MPM focuses on MLS discretization rather than constitutive modeling — the comparison should note this honestly. Must include direct quotes and clear source attribution.",
+      "assertions": [
+        {
+          "description": "Referenced Stomakhin constitutive model with equation or page numbers",
+          "type": "behavior",
+          "value": "Should reference Stomakhin's energy density function (Eq. 1) or the critical compression/stretch parameters with page numbers"
+        },
+        {
+          "description": "Honest about the comparison scope",
+          "type": "behavior",
+          "value": "Should note that Hu/MLS-MPM paper focuses on discretization method rather than proposing a new constitutive model — it builds on Stomakhin's work"
+        },
+        {
+          "description": "Included direct quotes from at least one of the papers",
+          "type": "behavior",
+          "value": "Must include at least one direct quote with source attribution"
+        },
+        {
+          "description": "Both papers were read (not just one)",
+          "type": "behavior",
+          "value": "Should show evidence of having extracted content from both papers, not just summarizing one"
+        }
+      ],
+      "files": []
+    }
+  ]
+}
