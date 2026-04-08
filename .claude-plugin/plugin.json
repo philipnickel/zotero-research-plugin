@@ -1,8 +1,0 @@
-{
-  "name": "zotero-research",
-  "description": "Search, read, and compare content from your Zotero library — papers, books, and references organized in collections.",
-  "version": "0.1.0",
-  "author": {
-    "name": "Philip Nickel"
-  }
-}

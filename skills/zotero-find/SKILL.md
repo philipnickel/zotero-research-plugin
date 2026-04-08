@@ -12,111 +12,135 @@ description: >
 
 # Zotero Find
 
-Find and identify items in the user's Zotero library. This skill focuses on **discovery** — figuring out *which* papers/books are relevant. For deep reading, hand off to `zotero-read`. For comparing papers, hand off to `zotero-compare`.
+Discover items in the user's Zotero library via the Zotero Web API. Runtime-agnostic — works in Claude Code, Codex, Cursor, or any agent with a shell tool. For reading a specific item, hand off to `zotero-read`. For comparing, hand off to `zotero-compare`.
 
-## Step 1: Classify the query and scope
+## Prerequisites
 
-Before searching, determine the query type — this controls which search modes to use:
+1. **Environment variables** (set once in the runtime's environment):
+   - `ZOTERO_API_KEY` — https://www.zotero.org/settings/keys (needs library read access)
+   - `ZOTERO_USER_ID` — numeric ID, same settings page
 
-| Query type | Example | Search strategy |
-|-----------|---------|----------------|
-| **Author** | "anything by Stomakhin" | Keyword `titleCreatorYear` (primary) + semantic (secondary) |
-| **Topic** | "papers about p-multigrid" | Semantic (primary) + keyword `everything` (secondary) |
-| **Specific item** | "the Hesthaven book" | Keyword `titleCreatorYear` only — fast and precise |
-| **Content** | "which paper explains X" | Keyword `everything` (primary) + semantic (secondary) |
+2. **`uv`** — the script uses PEP 723 inline dependencies, bootstrapped by `uv run`. Install if missing: `curl -LsSf https://astral.sh/uv/install.sh | sh`. First run downloads `httpx` (~5s); subsequent runs use the cached venv (~20ms).
 
-### Collection scoping — be smart about it
+## Locating the script
 
-Don't always list all collections. Instead:
+The search script lives at `scripts/zotero_find.py` in the same directory as this SKILL.md. When installed via `npx skills add`, this resolves to `~/.agents/skills/zotero-find/scripts/zotero_find.py` (with a symlink into `~/.claude/skills/` for Claude Code).
 
-1. If the query mentions a domain keyword (e.g., "multigrid", "MPM", "DG"), use `zotero_search_collections` to find matching collections directly:
-   ```
-   mcp__zotero__zotero_search_collections(query="multigrid")
-   ```
-2. If a matching collection is found, mention it and ask: "I see you have a 'Multigrid Methods' collection — should I search there, or across your whole library?"
-3. If no collection matches, or the user's query is cross-cutting, search the full library without asking.
+In all the examples below, `zotero_find.py` stands for that absolute path. A reliable way to find it in any runtime:
 
-**Skip scoping entirely when:**
-- The query is very specific (exact title, citekey, author name)
-- The user says "search everything" or "across my whole library"
-
-## Step 2: Run parallel searches
-
-Run the appropriate searches **in parallel as tool calls** (not subagents — tool calls are faster):
-
-### For topic/content queries:
-```
-# Run these two in parallel:
-mcp__zotero__zotero_semantic_search(query="<natural language query>", limit=10)
-mcp__zotero__zotero_search_items(query="<key technical terms>", qmode="everything", limit=10)
+```bash
+SCRIPT="$(dirname "$(realpath "${BASH_SOURCE[0]:-$0}")")/scripts/zotero_find.py"
+# or, if you know the canonical install location:
+SCRIPT="$HOME/.agents/skills/zotero-find/scripts/zotero_find.py"
 ```
 
-### For author queries:
-```
-# Run these two in parallel:
-mcp__zotero__zotero_search_items(query="<Lastname>", qmode="titleCreatorYear", limit=10)
-mcp__zotero__zotero_semantic_search(query="<Lastname topic>", limit=10)
-```
+## Step 1: Classify the query
 
-### For specific item queries:
-```
-# Single search is enough:
-mcp__zotero__zotero_search_items(query="<title fragment or author>", qmode="titleCreatorYear", limit=5)
-```
+| Query type | Example | Strategy |
+|---|---|---|
+| **Author** | "anything by Stomakhin" | `--mode metadata` |
+| **Topic / keyword** | "papers about p-multigrid" | `--mode both` (default) |
+| **Specific item** | "the Hesthaven book" | `--mode metadata` |
+| **Content question** | "which paper explains multigrid smoothers" | `--mode fulltext` |
+| **Author + year** | "Stomakhin 2013" | `--mode metadata`, then filter results by `year` field client-side |
 
-### For structured queries (author + year, field combinations):
-Use `advanced_search` for precision:
-```
-mcp__zotero__zotero_advanced_search(conditions=[
-  {"field": "creator", "operator": "contains", "value": "Stomakhin"},
-  {"field": "date", "operator": "is", "value": "2013"}
-], join_mode="all", limit=10)
+## Step 2: Run the search
+
+**Topic / keyword (default, runs metadata + full-text in parallel and merges):**
+```bash
+uv run zotero_find.py --query "multigrid" --limit 15
 ```
 
-### Search fallback tips
-- If keyword search returns nothing, simplify: try just the last name, or a single distinctive term
-- Compound queries like "Hu MLS-MPM" may fail — try "Hu" alone or "MLS-MPM" alone
-- If semantic returns nothing useful, try `qmode="everything"` with different term combinations
+**Author query:**
+```bash
+uv run zotero_find.py --query "Stomakhin" --mode metadata --limit 5
+```
 
-## Step 3: Merge, deduplicate, and rank
+**Content question (full-text only):**
+```bash
+uv run zotero_find.py --query "vertex patch smoother" --mode fulltext --limit 10
+```
 
-Combine results from all searches:
+**Scoped to a collection:**
+```bash
+uv run zotero_find.py --query "multigrid" --collection HN3XX96E --limit 10
+```
 
-1. **High confidence** — found by both semantic AND keyword. Top of the list.
-2. **Keyword-only** — precise term match. Keep these.
-3. **Semantic-only** — conceptually related. Flag as "possibly relevant."
+**List all collections:**
+```bash
+uv run zotero_find.py --list-collections
+```
 
-Deduplicate by item key. Filter out attachment items (type: "attachment").
+## Step 3: Read the JSON output
 
-**If the two search modes returned completely different results** with zero overlap, note this — it means the topic uses different vocabulary across papers. Keyword-only hits are likely the most directly relevant.
+The script prints JSON to stdout with this shape:
 
-## Step 4: Present results concisely
+```json
+{
+  "query": "multigrid",
+  "mode": "both",
+  "collection": null,
+  "count": 7,
+  "results": [
+    {
+      "key": "DFXGQV8D",
+      "title": "Multigrid p-Robustness at Jacobi Speeds...",
+      "creators": ["Wichrowski"],
+      "year": "2025",
+      "itemType": "preprint",
+      "collections": ["HN3XX96E"],
+      "abstract": "Vertex-patch smoothers are essential...",
+      "match": "metadata+fulltext"
+    },
+    ...
+  ]
+}
+```
 
-Show a scannable list — no workflow documentation, just results:
+The `match` field is the ranking signal:
+- **`metadata+fulltext`** — found in both searches; highest confidence, top of list
+- **`metadata`** — title/creator match; precise
+- **`fulltext`** — mentions the term inside the PDF; present in `--mode fulltext` or `--mode both`
+
+Results are pre-sorted by confidence. Trust the order.
+
+## Step 4: Collection scoping (conditional)
+
+Only scope to a collection if the query mentions a domain keyword that might match a collection name. Otherwise skip this step.
+
+1. Run `--list-collections`
+2. Client-side match the collection names against the query (substring or fuzzy match)
+3. If a relevant collection is found, ask the user: *"I see a 'Multigrid Methods' collection — should I search there, or across your whole library?"*
+4. If scoping, re-run the search with `--collection <KEY>`
+
+**Skip scoping entirely when:** the query is very specific (exact title, author, citekey) or the user says "across my whole library".
+
+## Step 5: Present
+
+Scannable list, one item per line block. Include the 8-character Zotero key, author(s), year, title, and the match mode:
 
 > **Found 3 items:**
 >
-> 1. **Melander et al. (2024)** — *A p-Multigrid Accelerated Nodal SEM...* [preprint]
->    Match: keyword + semantic | Collection: Multigrid Methods
+> 1. **Wichrowski (2025)** — *Multigrid p-Robustness at Jacobi Speeds: Efficient Matrix-Free Implementation...*
+>    `DFXGQV8D` · match: metadata + fulltext · collection: Multigrid Methods
 >
-> 2. **Zhang et al. (2010)** — *Chebyshev pseudospectral multigrid...* [paper]
->    Match: keyword only
+> 2. **Ghia et al. (1982)** — *High-Re solutions for incompressible flow using the Navier-Stokes equations and a multigrid method*
+>    `FA87NP3W` · match: metadata + fulltext
 >
-> 3. **Ghia et al. (1982)** — *High-Re solutions...* [paper]
->    Match: semantic only (uses h-multigrid, not p-multigrid)
+> 3. **Zhang et al. (2010)** — *Chebyshev pseudospectral multigrid...*
+>    `DEF456` · match: fulltext only (mentions multigrid in a cited section)
 
-Keep it short. Include author, year, title, match mode, and one-line context only when it adds value (e.g., clarifying why a semantic-only hit is tangential).
+**Always include the 8-character Zotero key.** `zotero-read` and `zotero-compare` need it. Do not extract PDF content in this skill — that's `zotero-read`'s job.
 
-**Do not** extract PDF content — that's `zotero-read`'s job.
+## Fallback tips
 
-## Tools reference
+- **Compound queries often miss.** If `--query "Hu MLS-MPM"` returns nothing, break it up: try `--query "Hu"` and `--query "MLS-MPM"` separately.
+- **If metadata returns nothing**, try `--mode fulltext` — the term may only exist inside PDF text.
+- **Sanity-check connectivity** with any trivial query (e.g., `--query "the" --limit 3`). If that fails, verify `ZOTERO_API_KEY` and `ZOTERO_USER_ID`.
+- **HTTP 403** → wrong/expired API key. **HTTP 404** → wrong user ID. **HTTP 429** → rate-limited; wait and retry.
 
-| Tool | Purpose |
-|------|---------|
-| `zotero_search_collections` | Find collection by name (for smart scoping) |
-| `zotero_get_collections` | List all collections (fallback) |
-| `zotero_get_collection_items` | Browse items in a collection |
-| `zotero_semantic_search` | AI-powered conceptual search |
-| `zotero_search_items` | Keyword search (title/author/year or full-text) |
-| `zotero_advanced_search` | Multi-criteria structured search |
-| `zotero_get_item_metadata` | Get metadata, abstract, BibTeX |
+## Exit codes
+
+- `0` — success
+- `1` — HTTP error (network, auth, not-found)
+- `2` — missing env vars or invalid arguments
